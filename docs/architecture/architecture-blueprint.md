@@ -12,18 +12,18 @@ The **Lab Management System** digitizes the real-world operations of a college l
 The purpose of the system is to provide visibility, accountability, and controlled access over laboratory operations—ensuring that only authenticated and properly authorized users can perform protected actions, while maintaining clear ownership of responsibilities across domains.
 
 ## Main Capabilities
-Based on [requirements.md](../requirement/requirements.md) and [use-case-model.md](./use-case-model.md), the system supports:
+Based on [requirements.md](../requirement/requirements.md), [use-case-model.md](./use-case-model.md), and [open-ended-question-clarification.md](../.copilot/open-ended-question-clarification.md), the system supports:
 - **Phase 1 (Current Learning Focus):**
-  - Authentication (Login, Logout, JWT Access Tokens, Refresh Tokens, Token Validation, Token Revocation)
-  - OTP Management (Generate OTP, Verify OTP, OTP Expiry)
-  - User Management (Create, Update, View, Suspend, Deactivate Users, Profile Management)
-  - Authorization (RBAC, ABAC, Role Assignment, Permission Management, Permission Validation)
-  - Monitoring and Audit (Authentication, Authorization, and Activity Logging; Audit Reports)
+  - Authentication (Login, Logout, JWT Access Tokens, Refresh Tokens, Token Validation, Refresh Token Invalidation on Logout)
+  - OTP Management (Generate OTP, Verify OTP, OTP Expiry — strictly for first-time login verification and password reset verification)
+  - User Management (Administrator-driven Create, Update, View, Suspend, Deactivate Users; Profile Management; `ACTIVE` / `SUSPENDED` / `DEACTIVATED` status rules)
+  - Authorization (RBAC, ABAC, Role Assignment, Permission Management, Permission Validation, enforcement of `SUSPENDED` restrictions)
+  - Monitoring and Audit (Authentication, Authorization, and Activity Logging; System-wide and Lab-specific Audit Reports)
 - **Deferred Phases:**
-  - Inventory Management (Component Management, Stock Tracking, Lifecycle, Damage, Discard, Procurement Requests)
-  - Request Management (Component Requests, Component Issue, Component Return, Request Status Tracking)
-  - Approval Management (Lab Head / Admin approval for restricted, expensive, or limited-stock components and procurement)
-  - Fine Management (Fine Calculation, Fine History, Payment Status Tracking)
+  - Inventory Management (Component Management with `Normal`/`Restricted` classification, Stock Tracking, Lifecycle, Damage/Loss Inspection, Discard, Procurement Requests)
+  - Request Management (Component Requests, Instructor Validation, Component Issue, Component Return, Request Status Tracking)
+  - Approval Management (`Admin` / Lab Head approval for `Student` restricted component requests and procurement requests)
+  - Fine Management (Fine creation by Instructor for damaged/lost components for `Student` and `Faculty`; detailed calculation/settlement rules deferred)
 
 ---
 
@@ -44,11 +44,11 @@ The architecture is guided by the quality requirements and constraints in [requi
 
 | Actor | Conceptual Role | Detailed Responsibilities | Mapped Domains |
 |---|---|---|---|
-| **System Admin** | Platform Owner (Non-real user) | Platform-level administration, initial system setup, high-level user/role/permission administration, token revocation, and audit oversight. | Authentication, Authorization, User Management, Audit Management |
-| **Admin** | Lab Owner / Lab Head | Oversees overall laboratory operations; manages users, roles, and permissions; approves restricted/expensive/limited-stock component requests and procurement requests; reviews fine records and audit reports. | Authentication, Authorization, User Management, Approval Management, Request Management, Fine Management, Audit Management |
-| **Instructor** | Lab Staff | Maintains component inventory and stock; tracks component lifecycle, damage, and discards; creates procurement requests; processes requests; issues and accepts returned components; views/tracks fines. | Authentication, User Management (Profile), Inventory Management, Request Management, Approval Management, Fine Management |
-| **Faculty** | Academic Borrower | Accesses and views all laboratory components (including restricted items); submits component requests; borrows and returns components; tracks own request status; manages own profile. | Authentication, User Management (Profile), Request Management |
-| **Student** | Student Borrower | Requests and borrows approved laboratory components (subject to item restrictions); returns borrowed components; tracks own request status; views own fine history and payment status; manages own profile. | Authentication, User Management (Profile), Request Management, Fine Management |
+| **System Admin** | Platform Owner (Non-real user) | Bootstraps the system during initial setup; creates and manages laboratory instances (single lab initially, multi-lab in future); creates and removes `Admin` accounts; manages platform-level configurations; views system-wide audit/monitoring information and accesses all laboratory data across the system. | Authentication, Authorization, User Management, Audit Management |
+| **Admin** | Lab Owner / Lab Head | Owns and manages a laboratory's operations (`Lab Head = Lab Owner = Admin`); creates and manages `Instructor`, `Faculty`, and `Student` accounts; assigns roles and permissions; approves `Student` requests for `Restricted` components; approves procurement requests; monitors laboratory activity and views lab-specific reports/analytics. | Authentication, Authorization, User Management, Approval Management, Request Management, Fine Management, Audit Management |
+| **Instructor** | Lab Staff | Maintains component inventory and stock; classifies components as `Normal` or `Restricted`; tracks component lifecycle and discards unusable components; validates `Student` component requests (does *not* hold final approval authority for restricted components or procurement); creates procurement requests; issues and accepts returned components; inspects returns (`functional`, `damaged`, `lost`) and creates fine records. | Authentication, User Management (Profile), Inventory Management, Request Management, Fine Management |
+| **Faculty** | Academic Borrower | Accesses and requests all component types (`Normal` and `Restricted`) without `Admin` approval; borrows and returns components; tracks own request status; subject to fines if laboratory property is damaged or lost; manages own profile. | Authentication, User Management (Profile), Request Management, Fine Management |
+| **Student** | Student Borrower | Views and requests `Normal` and `Restricted` laboratory components (`Restricted` requests require `Instructor` validation and `Admin` approval); borrows and returns approved components; tracks own request status; subject to fines if laboratory property is damaged or lost; manages own profile. | Authentication, User Management (Profile), Request Management, Fine Management |
 
 ---
 
@@ -61,16 +61,17 @@ The system is organized into **eight conceptual domains**, aligned with the func
 ## 1. Authentication Domain *(Phase 1)*
 - **Purpose:** Verify user identities and manage authenticated sessions, tokens, and one-time passwords (OTPs).
 - **Responsibilities:**
-  - Authenticate users during login and establish sessions.
+  - Authenticate users during login and establish sessions (`ACTIVE` and `SUSPENDED` users may authenticate; `DEACTIVATED` users are blocked from authenticating).
   - Issue and refresh JWT access tokens and refresh tokens.
-  - Validate tokens for protected requests and revoke tokens on logout or administrative action.
-  - Generate, verify, and expire OTPs.
-- **Owned Data:** Credentials/authentication state, refresh token state and revocation records, OTP records and expiry metadata.
+  - Validate tokens for protected requests and invalidate the active refresh token on logout (explicit token revocation beyond logout is not required in the current version).
+  - Generate, verify, and expire OTPs **strictly** for first-time login verification and password reset verification (not for MFA, regular login, component issuance, or authorization).
+  - Expose OTP values via internal/development-friendly mechanisms (application notifications, alerts, or logs), with no external Email, SMS, or WhatsApp integration in the current version.
+- **Owned Data:** Credentials/authentication state, refresh token state and invalidation records, OTP records and expiry metadata.
 - **Interactions:**
-  - Collaborates with **User Management** to verify user existence and account status (active, suspended, deactivated).
+  - Collaborates with **User Management** to verify user existence and account status (`ACTIVE`, `SUSPENDED`, `DEACTIVATED`).
   - Collaborates with **Audit Management** to record authentication and OTP events.
 - **Dependencies:** User Management (account status/identity lookup), Audit Management (event logging).
-- **Boundaries:** Does *not* manage user profile attributes, roles, or authorization policies.
+- **Boundaries:** Does *not* manage user profile attributes, roles, or authorization policies, and does *not* integrate with external notification providers.
 
 ---
 
@@ -79,11 +80,11 @@ The system is organized into **eight conceptual domains**, aligned with the func
 - **Responsibilities:**
   - Manage role assignments (constrained to one role per user in the current version).
   - Define and maintain roles, permissions, and ABAC policies/attributes.
-  - Evaluate RBAC and ABAC rules to validate permissions before protected actions execute.
+  - Evaluate RBAC, ABAC rules, and account operational eligibility (blocking `SUSPENDED` users from protected business operations even when authenticated) before protected actions execute.
 - **Owned Data:** Roles, permissions, role-to-user assignments, ABAC policy rules and attributes.
 - **Interactions:**
   - Invoked across all protected domains to validate access before executing actions.
-  - Collaborates with **User Management** for user identity/attribute context.
+  - Collaborates with **User Management** for user identity, account status (`ACTIVE` vs `SUSPENDED`), and attribute context.
   - Collaborates with **Audit Management** to log authorization decisions and policy changes.
 - **Dependencies:** Authentication (valid authenticated identity), User Management (user context), Audit Management (logging).
 - **Boundaries:** Does *not* authenticate users or store user profile data.
@@ -93,9 +94,14 @@ The system is organized into **eight conceptual domains**, aligned with the func
 ## 3. User Management Domain *(Phase 1)*
 - **Purpose:** Manage the lifecycle and profile information of laboratory users.
 - **Responsibilities:**
-  - Create, update, view, suspend, and deactivate user accounts.
+  - Support administrator-driven user creation (self-registration is not supported): `System Admin` creates/removes `Admin` accounts; `Admin` creates and manages `Instructor`, `Faculty`, and `Student` accounts.
+  - Update, view, suspend, and deactivate user accounts.
+  - Enforce account status semantics:
+    - `ACTIVE`: Can authenticate and perform authorized operations.
+    - `SUSPENDED`: Can authenticate, but blocked from performing protected business operations.
+    - `DEACTIVATED`: Cannot authenticate and cannot perform operations.
   - Support self-service profile viewing and updates for authenticated users.
-- **Owned Data:** User accounts, account statuses (active, suspended, deactivated), user profile details.
+- **Owned Data:** User accounts, account statuses (`ACTIVE`, `SUSPENDED`, `DEACTIVATED`), user profile details, laboratory associations (for future multi-lab expansion).
 - **Interactions:**
   - Provides account status and identity information to **Authentication** and **Authorization**.
   - Emits user lifecycle events to **Audit Management**.
@@ -105,83 +111,84 @@ The system is organized into **eight conceptual domains**, aligned with the func
 ---
 
 ## 4. Inventory Management Domain *(Deferred)*
-- **Purpose:** Maintain accurate records of laboratory components, stock levels, lifecycle states, damage, discards, and procurement needs.
+- **Purpose:** Maintain accurate records of laboratory components, stock levels, lifecycle states, damage/loss inspections, discards, and procurement needs.
 - **Responsibilities:**
-  - Create, update, and view laboratory component records and classifications (e.g., restricted, expensive, limited-stock).
-  - Track available stock quantities as components are issued, returned, or discarded.
-  - Track component lifecycle states and damage inspections upon return.
+  - Create, update, and view laboratory component records and classify components as `Normal` or `Restricted`.
+  - Track available stock quantities as components are issued, returned, lost, or discarded.
+  - Track component lifecycle states and record return inspection outcomes (`functional`, `damaged`, `lost`).
   - Discard damaged or unusable components.
-  - Initiate procurement requests when stock is insufficient.
-- **Owned Data:** Component catalog, stock quantities, component lifecycle/condition history, damage records, discard records, procurement request records.
+  - Initiate procurement requests (containing required components, required quantities, and optional supporting justification) when stock is insufficient.
+- **Owned Data:** Component catalog, `Normal`/`Restricted` classifications, stock quantities, component lifecycle/condition history, damage/loss inspection records, discard records, procurement request records.
 - **Interactions:**
-  - Collaborates with **Request Management** to check availability and update stock/condition during issue and return.
-  - Collaborates with **Approval Management** for procurement request approvals.
-  - Collaborates with **Fine Management** when component damage is attributed to a borrower.
+  - Collaborates with **Request Management** to check availability/classification and update stock/condition during issue and return.
+  - Collaborates with **Approval Management** for `Admin` approval of procurement requests.
+  - Collaborates with **Fine Management** when a returned component is `damaged` or `lost`.
   - Collaborates with **Audit Management** to log inventory changes.
 - **Dependencies:** Authorization, Audit Management.
-- **Boundaries:** Does *not* manage borrowing workflows (Request Management), approval rules (Approval Management), or fine calculations (Fine Management).
+- **Boundaries:** Does *not* manage borrowing workflows (Request Management), approval decisions (Approval Management), fine calculations (Fine Management), or external purchasing/supplier/vendor/PO systems (out of scope).
 
 ---
 
 ## 5. Request Management Domain *(Deferred)*
-- **Purpose:** Manage the end-to-end borrowing lifecycle from component request through issuance, return, and status tracking.
+- **Purpose:** Manage the end-to-end borrowing lifecycle from component request through validation, issuance, return, and status tracking.
 - **Responsibilities:**
-  - Accept component borrow requests from Faculty and Students.
-  - Track request statuses throughout the lifecycle.
-  - Issue approved/available components to borrowers.
-  - Accept returned components and trigger damage inspection.
-- **Owned Data:** Component borrow requests, request statuses, issuance records, return records.
+  - Accept component borrow requests from `Faculty` (all component types without `Admin` approval) and `Student` (`Normal` and `Restricted` components).
+  - Support `Instructor` validation of `Student` component requests prior to `Admin` approval for `Restricted` components.
+  - Track request statuses throughout the lifecycle (including `Rejected` if approval is denied).
+  - Issue approved/available components to borrowers (`Instructor`).
+  - Accept returned components and trigger `Instructor` inspection (`functional`, `damaged`, `lost`).
+- **Owned Data:** Component borrow requests, request statuses, validation records, issuance records, return records.
 - **Interactions:**
-  - Collaborates with **Inventory Management** to verify availability, reserve/decrement stock on issue, and update condition/stock on return.
-  - Collaborates with **Approval Management** when a request requires Lab Head/Admin approval.
-  - Collaborates with **Authorization** to enforce role and attribute rules (e.g., Student vs. Faculty access to restricted items).
+  - Collaborates with **Inventory Management** to verify availability and `Normal`/`Restricted` classification, decrement stock on issue, and update condition/stock on return.
+  - Collaborates with **Approval Management** when a `Student` requests a `Restricted` component (after `Instructor` validation).
+  - Collaborates with **Authorization** to enforce role and attribute rules (`Faculty` vs. `Student` workflows).
   - Collaborates with **Audit Management** to log request, issue, and return activities.
-- **Dependencies:** Authorization, Inventory Management, Approval Management (conditional), Audit Management.
+- **Dependencies:** Authorization, Inventory Management, Approval Management (conditional for `Student` `Restricted` requests), Audit Management.
 - **Boundaries:** Does *not* own component stock master data, approval decision rules, or fine records.
 
 ---
 
 ## 6. Approval Management Domain *(Deferred)*
-- **Purpose:** Govern approval workflows for sensitive laboratory activities, including restricted/expensive/limited-stock component requests and procurement requests.
+- **Purpose:** Govern `Admin` (`Lab Head = Lab Owner = Admin`) approval workflows for `Student` `Restricted` component requests and `Instructor` procurement requests.
 - **Responsibilities:**
-  - Route requests requiring oversight to the appropriate approver (Admin / Lab Head or Instructor).
-  - Record approval or rejection decisions and reasons.
+  - Route `Student` `Restricted` component requests (post-`Instructor` validation) and `Instructor` procurement requests to `Admin` for review (`Instructor` does *not* possess approval authority).
+  - Record approval or rejection decisions (`Approved` / `Rejected`) and reasons.
 - **Owned Data:** Approval tasks, approval decisions, approval history.
 - **Interactions:**
-  - Receives approval requests from **Request Management** (component requests) and **Inventory Management** (procurement requests).
-  - Notifies requesting domains of approval or rejection outcomes.
+  - Receives approval requests from **Request Management** (`Student` `Restricted` component requests) and **Inventory Management** (procurement requests).
+  - Notifies requesting domains of `Approved` or `Rejected` outcomes.
   - Collaborates with **Audit Management** to log approval decisions.
 - **Dependencies:** Authorization, Audit Management.
-- **Boundaries:** Does *not* issue components, manage stock, or execute procurement externally.
+- **Boundaries:** Does *not* issue components, manage stock, or execute external procurement activities (Purchase Department/Vendor/PO systems are out of scope).
 
 ---
 
 ## 7. Fine Management Domain *(Deferred)*
-- **Purpose:** Manage financial accountability for damaged laboratory components.
+- **Purpose:** Manage financial accountability when laboratory property is damaged or lost by `Student` or `Faculty` borrowers.
 - **Responsibilities:**
-  - Calculate fines when a Student returns a damaged component.
-  - Maintain fine history for borrowers and laboratory staff.
-  - Track fine payment statuses (paid/unpaid).
-- **Owned Data:** Fine records, calculated fine amounts, payment status records.
+  - Allow `Instructor` to create fine records when a returned component is inspected as `damaged` or `lost` (applicable to both `Student` and `Faculty`).
+  - Maintain fine history for borrowers (`Student`, `Faculty`) and laboratory staff (`Instructor`, `Admin`).
+  - Support future expansion for fine calculation rules, payment tracking, and fine settlement workflows (deferred from current detailed scope).
+- **Owned Data:** Fine records, borrower/component/damage-or-loss references, payment status records (future expansion).
 - **Interactions:**
-  - Triggered by **Inventory Management** / **Request Management** when a returned component is recorded as damaged.
-  - Collaborates with **Audit Management** to log fine creation and payment status updates.
-- **Dependencies:** Authorization, User Management (borrower reference), Inventory Management (damage reference), Audit Management.
-- **Boundaries:** Does *not* inspect components (Inventory Management) or process external payment gateways.
+  - Triggered by **Inventory Management** / **Request Management** when `Instructor` records a component as `damaged` or `lost`.
+  - Collaborates with **Audit Management** to log fine creation and updates.
+- **Dependencies:** Authorization, User Management (borrower reference), Inventory Management (damage/loss reference), Audit Management.
+- **Boundaries:** Does *not* inspect components (Inventory Management) or process external payment gateways; detailed calculation and settlement rules are deferred.
 
 ---
 
 ## 8. Audit Management Domain *(Phase 1)*
 - **Purpose:** Provide centralized traceability and operational monitoring across all system domains.
 - **Responsibilities:**
-  - Record authentication events (login, logout, token refresh/revocation, OTP events).
-  - Record authorization events (permission validations, role/permission changes).
+  - Record authentication events (login, logout, refresh token invalidation, OTP events).
+  - Record authorization events (permission validations, `SUSPENDED` access blocks, role/permission changes).
   - Record critical operational activities across all domains.
-  - Provide audit reports to System Admin and Admin.
+  - Provide system-wide audit and monitoring reports to `System Admin` and laboratory-specific reports and analytics to `Admin`.
 - **Owned Data:** Activity logs, authentication logs, authorization logs, audit report views.
 - **Interactions:**
   - Receives audit events from all other domains.
-  - Validates access via **Authorization** before allowing System Admin or Admin to view audit reports.
+  - Validates access via **Authorization** before allowing `System Admin` (system-wide) or `Admin` (lab-specific) to view audit reports.
 - **Dependencies:** Authorization (for viewing audit reports).
 - **Boundaries:** Read-only observer of other domains; does *not* enforce business rules or block operations in other domains.
 
@@ -271,13 +278,13 @@ participant "Audit Management" as Audit
 User -> Client : Submit credentials
 Client -> Auth : Request login
 Auth -> UserMgmt : Verify user & account status
-UserMgmt --> Auth : Account active / status
-alt Valid credentials & active account
+UserMgmt --> Auth : Status (ACTIVE / SUSPENDED / DEACTIVATED)
+alt Valid credentials & ACTIVE or SUSPENDED
   Auth -> Auth : Generate JWT access & refresh tokens
-  Auth -> Audit : Log successful authentication
+  Auth -> Audit : Log successful authentication (with account status)
   Auth --> Client : Return tokens
-  Client --> User : Session established
-else Invalid credentials or suspended/deactivated
+  Client --> User : Session established\n(SUSPENDED blocked from protected ops by Authorization)
+else Invalid credentials or DEACTIVATED
   Auth -> Audit : Log failed authentication
   Auth --> Client : Reject login
   Client --> User : Show authentication error
@@ -294,11 +301,13 @@ participant "Client" as Client
 participant "Authentication" as Auth
 participant "Audit Management" as Audit
 
-User -> Client : Trigger OTP action
+note over User, Auth : OTP is used strictly for:\n1) First-time login verification\n2) Password reset verification
+
+User -> Client : Trigger first-time login or password reset
 Client -> Auth : Request OTP generation
 Auth -> Auth : Generate OTP with expiry window
 Auth -> Audit : Log OTP generated
-Auth --> Client : OTP issued (delivery pending Q2)
+Auth --> Client : Expose OTP via internal/dev mechanism\n(no Email/SMS/WhatsApp)
 
 User -> Client : Submit OTP code
 Client -> Auth : Verify OTP
@@ -316,27 +325,29 @@ end
 
 ```plantuml
 @startuml
-actor "Admin / System Admin" as Admin
+actor "System Admin / Admin" as AdminActor
 participant "Client" as Client
 participant "Authentication" as Auth
 participant "Authorization" as Authz
 participant "User Management" as UserMgmt
 participant "Audit Management" as Audit
 
-Admin -> Client : Enter new user details
+note over AdminActor, UserMgmt : Administrator-driven only (no self-registration):\n- System Admin creates Admin accounts\n- Admin creates Instructor, Faculty, Student accounts
+
+AdminActor -> Client : Enter new user details
 Client -> Auth : Validate token
 Auth --> Client : Identity valid
-Client -> Authz : Validate permission (Create User)
+Client -> Authz : Validate permission & ACTIVE status (Create User)
 Authz -> Audit : Log authorization check
 alt Authorized
   Authz --> Client : Allowed
   Client -> UserMgmt : Create user account
   UserMgmt -> Audit : Log user creation activity
   UserMgmt --> Client : User created
-  Client --> Admin : Confirmation
-else Unauthorized
+  Client --> AdminActor : Confirmation
+else Unauthorized or SUSPENDED
   Authz --> Client : Denied
-  Client --> Admin : Access denied
+  Client --> AdminActor : Access denied
 end
 @enduml
 ```
@@ -367,6 +378,7 @@ Client --> Admin : Confirmation
 ```plantuml
 @startuml
 actor "Faculty / Student" as Borrower
+actor Instructor
 participant "Client" as Client
 participant "Authorization" as Authz
 participant "Request Management" as Request
@@ -375,22 +387,24 @@ participant "Approval Management" as Approval
 participant "Audit Management" as Audit
 
 Borrower -> Client : Request component(s)
-Client -> Authz : Validate RBAC & ABAC access
+Client -> Authz : Validate RBAC, ABAC & ACTIVE status
 Authz -> Audit : Log authorization check
 alt Authorized
   Client -> Request : Submit component request
-  Request -> Inventory : Check component availability & restrictions
-  Inventory --> Request : Availability & restriction info
-  alt Approval required (e.g., restricted/expensive/limited-stock)
-    Request -> Approval : Create approval task
-    Request -> Request : Set status Pending Approval
-  else No extra approval required
+  Request -> Inventory : Check availability & classification (Normal / Restricted)
+  Inventory --> Request : Availability & classification
+  alt Borrower is Student AND Component is Restricted
+    Request -> Request : Route for Instructor Validation
+    Instructor -> Request : Validate Student request
+    Request -> Approval : Route to Admin (Lab Head) for Approval
+    Request -> Request : Set status Pending Admin Approval
+  else Faculty (Normal or Restricted) OR Student (Normal)
     Request -> Request : Set status Pending Issue
   end
   Request -> Audit : Log component request
   Request --> Client : Request submitted
   Client --> Borrower : Show request status
-else Access restricted
+else Access denied or SUSPENDED
   Authz --> Client : Denied
   Client --> Borrower : Access denied
 end
@@ -401,18 +415,22 @@ end
 
 ```plantuml
 @startuml
-actor "Admin (Lab Head)" as Admin
+actor "Admin (Lab Head = Lab Owner)" as Admin
 participant "Client" as Client
 participant "Authorization" as Authz
 participant "Approval Management" as Approval
 participant "Request Management" as Request
 participant "Audit Management" as Audit
 
-Admin -> Client : Review pending request
+Admin -> Client : Review validated Student Restricted request
 Client -> Authz : Validate permission (Approve Request)
 Authz -> Audit : Log authorization check
-Client -> Approval : Record decision (Approve / Reject)
-Approval -> Request : Update request status
+Client -> Approval : Record decision (Approved / Rejected)
+alt Approved
+  Approval -> Request : Update request status (Approved / Pending Issue)
+else Rejected
+  Approval -> Request : Update request status (Rejected)
+end
 Request -> Audit : Log approval outcome
 Approval --> Client : Decision recorded
 Client --> Admin : Confirmation
@@ -456,18 +474,17 @@ participant "Fine Management" as Fine
 participant "Audit Management" as Audit
 
 Borrower -> Instructor : Return component
-Instructor -> Client : Record return & inspect component
+Instructor -> Client : Record return & inspect (functional / damaged / lost)
 Client -> Request : Process component return
 Request -> Inventory : Record inspection & update stock/lifecycle
-alt Component damaged
-  Inventory -> Inventory : Track component damage
+alt Component damaged or lost
+  Inventory -> Inventory : Track component damage / loss
   opt Unusable component
     Inventory -> Inventory : Discard component
   end
-  opt Borrower is Student
-    Inventory -> Fine : Trigger fine calculation
-    Fine -> Audit : Log fine created
-  end
+  Note over Instructor, Fine : Applies to both Student and Faculty
+  Instructor -> Fine : Create fine record (detailed calculation deferred)
+  Fine -> Audit : Log fine record created
 end
 Request -> Request : Mark request as Returned
 Request -> Audit : Log return & inspection activity
@@ -500,37 +517,43 @@ The preferred technology stack from [requirements.md](../requirement/requirement
 
 ---
 
-# Open Questions
+# Open Questions (ADR Candidates)
 
-The following questions represent **ADR Candidates** across Business, Security, and Technical dimensions that must be resolved before Domain Expansion and Technical Design:
-
-## Business Decisions (ADR Candidates)
-1. **System Admin vs. Admin Boundaries:** What exact capabilities belong exclusively to `System Admin` versus `Admin` (e.g., initial `Admin` creation, global policy management, audit access)?
-2. **Lab Head & Approval Authority:** Is "Lab Head" always the `Admin` actor, or can `Instructor` also approve certain component requests? Which component attributes (cost, restriction level, stock threshold) trigger mandatory `Admin` approval?
-3. **Faculty vs. Student Borrowing & Fines:** Does `Faculty` ever require approval for restricted components? Can `Faculty` be fined for damaged components, or are fines strictly limited to `Student`?
-4. **Procurement Lifecycle:** Who approves procurement requests created by `Instructor`, and what states exist after procurement approval?
-5. **User Onboarding:** Are all user accounts created by `System Admin` / `Admin`, or is self-registration supported for `Student` / `Faculty`?
+With the business and actor clarifications from [open-ended-question-clarification.md](../.copilot/open-ended-question-clarification.md) incorporated, the following **Security** and **Technical** ADR candidates remain to be decided before Domain Expansion and Technical Design:
 
 ## Security Decisions (ADR Candidates)
-6. **OTP Purpose & Delivery:** Since MFA is explicitly excluded, which workflows require OTP (e.g., account verification, password reset, sensitive actions), and what delivery mechanism is used (e.g., email, console/log for learning)?
-7. **Token Lifecycle & Revocation Strategy:** How should JWT access token expiration and refresh token rotation/revocation be handled without Redis (since Redis is excluded and only PostgreSQL is allowed)?
-8. **ABAC Policy Model:** What attributes (user attributes, component attributes, stock levels, request context) will ABAC evaluate, and how are RBAC and ABAC combined?
-9. **Audit Logging Guarantees:** Should audit logging be synchronous (strong consistency, potential latency) or asynchronous within Spring Boot (since Kafka/event streaming is excluded)?
+1. **Token Lifecycle & Refresh Persistence:** How should JWT access token expiration and refresh token rotation/invalidation on logout be managed using only PostgreSQL (since Redis is excluded)?
+2. **ABAC Policy & Account Status Enforcement:** What attributes (user role, account status `ACTIVE`/`SUSPENDED`, laboratory association, component classification `Normal`/`Restricted`, stock levels) will ABAC evaluate, and should `SUSPENDED` blocking be enforced at the Authorization layer, an Edge/Gateway layer, or both?
+3. **Audit Logging Guarantees:** Should audit logging be synchronous (strong consistency, potential latency) or asynchronous within Spring Boot (since Kafka/event streaming is excluded)?
 
 ## Technical Decisions (ADR Candidates)
-10. **Microservice Granularity for Phase 1 vs. Deferred:** Should Phase 1 domains (`Authentication`, `Authorization`, `User Management`, `Audit Management`) be deployed as separate Spring Boot microservices from day one, or consolidated initially and split incrementally?
-11. **Database Ownership Pattern:** Should each microservice use a separate PostgreSQL database instance, separate schemas within one PostgreSQL instance, or another isolation strategy?
-12. **Inter-Service Communication & Consistency:** With REST as the communication style and no Kafka/event streaming, how will cross-domain workflows (e.g., Request → Inventory → Approval → Audit) handle partial failures and consistency?
+4. **Microservice Granularity for Phase 1 vs. Deferred:** Should Phase 1 domains (`Authentication`, `Authorization`, `User Management`, `Audit Management`) be deployed as separate Spring Boot microservices from day one, or consolidated initially and split incrementally?
+5. **Database Ownership Pattern:** Should each microservice use a separate PostgreSQL database instance, separate schemas within one PostgreSQL instance, or another isolation strategy?
+6. **Inter-Service Communication & Consistency:** With REST as the communication style and no Kafka/event streaming, how will cross-domain workflows (e.g., Request → Inventory → Approval → Audit) handle partial failures and consistency?
 
 ---
 
 # Result
 
 ## Purpose of this Blueprint
-This Architecture Blueprint translates the functional requirements and use cases of the **Lab Management System** into a clear, modular, domain-oriented conceptual architecture—without premature technical or implementation details.
+This Architecture Blueprint translates the functional requirements, use cases, and clarified business rules of the **Lab Management System** into a clear, modular, domain-oriented conceptual architecture—without premature technical or implementation details.
 
 ## Future Consumers
 This document serves as the direct input for:
-1. **Architecture Decision Records (ADRs):** Resolving the Business, Security, and Technical open questions listed above.
+1. **Architecture Decision Records (ADRs):** Resolving the Security and Technical ADR candidates listed above.
 2. **Domain Expansion Documents:** Detailing domain boundaries, invariants, and domain-level behaviors (starting with Phase 1 domains).
 3. **Technical Design Documents:** Defining API contracts, data models, and service internals once ADRs and Domain Expansions are complete.
+
+---
+
+# Open-Ended Clarifications Required
+
+Before proceeding to **Phase 1 Domain Expansion** and **Technical Design** (and later **Deferred Phases**), please clarify any of the following open-ended questions:
+
+1. **First-Time Login & Initial Credentials:** Since user creation is administrator-driven and OTP is used for first-time login verification, how does a newly created user receive their initial credentials/temporary password, and what happens if they fail or skip first-time OTP verification?
+2. **Password Reset Flow:** When a user requests a password reset using OTP, can `SUSPENDED` users reset their password (since they can still authenticate), or is password reset restricted to `ACTIVE` users only?
+3. **System Admin Authentication & Bootstrapping:** Since `System Admin` is a non-real platform account used to bootstrap the system and manage `Admin` accounts, how is `System Admin` provisioned initially, and does it follow the same JWT/OTP/Account Status lifecycle as human users?
+4. **Multi-Laboratory Data Isolation:** Since `System Admin` may manage multiple laboratory instances in the future (each with its own `Admin`), should Phase 1 user/audit/authorization models include a `laboratory` association from the start, or treat single-lab as implicit until multi-lab expansion?
+5. **Instructor Validation Scope (Deferred):** In the `Student → Component Request → Instructor Validation → Admin Approval → Issue Component` workflow, what is the `Instructor` validating (e.g., stock availability, student eligibility, or request completeness), and can `Instructor` reject a `Student` request during validation before it reaches `Admin`? Also, do `Student` requests for `Normal` components require `Instructor` validation or go directly to `Pending Issue`?
+6. **Lost Component Lifecycle (Deferred):** When an `Instructor` marks a returned component as `lost` (and creates a fine record), how should `lost` be reflected in Inventory stock and component lifecycle compared to `damaged` and `discarded`?
+7. **Token Invalidation on Suspension / Deactivation:** If an `Admin` changes an already logged-in user's status to `SUSPENDED` or `DEACTIVATED`, should existing active refresh tokens be invalidated immediately, or is blocking at the next token refresh / authorization check sufficient?
